@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: devops-task-config
+data:
+  APP_ENV: "kind"
+  LOG_LEVEL: "info"
+  PORT: "8080"
+  SHUTDOWN_TIMEOUT: "15s"

@@ -1,0 +1,16 @@
+# Default-deny ingress to the app pods except HTTP on 8080 (from the ingress
+# controller, Prometheus, and port-forward). Enforced only if the CNI supports
+# NetworkPolicy (kind's default kindnet does since v0.24 / k8s 1.31).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: devops-task
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: devops-task
+  policyTypes: ["Ingress"]
+  ingress:
+    - ports:
+        - port: 8080
+          protocol: TCP
