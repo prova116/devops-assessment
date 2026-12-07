@@ -1,0 +1,29 @@
+# Secrets / local env
+.env
+*.env
+!.env.example
+k8s/secret.yaml
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Go
+app/coverage.*
+app/app
+/bin/
+
+# Health script output
+health_log.txt*
+scripts/health_log.txt*
+
+.DS_Store
