@@ -22,6 +22,8 @@ scrape_configs:
 
   - job_name: cadvisor
     scrape_interval: 30s # container metrics are heavy; 30s is plenty for capacity views
+    # Exposition grows with the number of containers on the host; allow up to 25s.
+    scrape_timeout: 25s
     static_configs:
       - targets: ["cadvisor:8080"]
     metric_relabel_configs:

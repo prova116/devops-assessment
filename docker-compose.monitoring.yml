@@ -125,14 +125,20 @@ services:
       - /dev/kmsg
     volumes:
       - /:/rootfs:ro
-      - /var/run:/var/run:ro
+      # Mount the socket itself: on Docker Desktop a /var/run directory mount does not
+      # expose docker.sock, and cAdvisor then sees only the root cgroup.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Docker's containerd (used for container metadata with the containerd image store).
+      - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
       - /sys:/sys:ro
       - /var/lib/docker/:/var/lib/docker:ro
       - /dev/disk/:/dev/disk:ro
     networks: [monitoring]
     deploy:
       resources:
-        limits: { cpus: "0.5", memory: 256M }
+        # Memory grows with the number of containers on the host (~30 here peaked at
+        # 95% of a 256M limit), so leave headroom.
+        limits: { cpus: "0.5", memory: 512M }
 
   grafana:
     <<: *defaults
@@ -157,7 +163,7 @@ services:
     depends_on: [prometheus, loki]
     deploy:
       resources:
-        limits: { cpus: "0.5", memory: 512M }
+        limits: { cpus: "0.5", memory: 768M }
 
 networks:
   monitoring:
