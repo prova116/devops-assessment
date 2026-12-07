@@ -446,8 +446,8 @@
           "values": false
         },
         "colorMode": "background",
-        "graphMode": "area",
-        "textMode": "auto"
+        "graphMode": "none",
+        "textMode": "name"
       },
       "targets": [
         {
@@ -456,7 +456,8 @@
             "uid": "prometheus"
           },
           "expr": "max by (version) (app_build_info{job=\"app\"})",
-          "refId": "A"
+          "refId": "A",
+          "legendFormat": "{{version}}"
         }
       ]
     },
@@ -722,7 +723,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service=\"app\", level=~\"$level\"} | json | line_format \"{{.level}} {{.method}} {{.path}} -> {{.status}} ({{.duration_ms}}ms) {{.msg}} req={{.request_id}}\"",
+          "expr": "{service=\"app\", level=~\"$level\"} | json | line_format \"{{.method}} {{.path}} -> {{.status}} ({{.duration_ms}}ms) {{.msg}} req={{.request_id}}\"",
           "refId": "A"
         }
       ]
