@@ -43,9 +43,18 @@ kubectl -n kube-system patch deployment metrics-server --type=json \
   -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]' || true
 kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.15.1/deploy/static/provider/kind/deploy.yaml
 kubectl -n ingress-nginx wait --for=condition=ready pod -l app.kubernetes.io/component=controller --timeout=180s
+# The admission webhook only accepts requests after its certificate jobs finish.
+# The jobs delete themselves after completion (TTL), so "not found" is fine here;
+# the retry loop around `kubectl apply` below covers any remaining delay.
+kubectl -n ingress-nginx wait --for=condition=complete job --all --timeout=180s 2>/dev/null || true
 
 step "Deploy v0.1.0"
-run kubectl apply -k "$ROOT/k8s"
+# Retry: the ingress admission webhook can still refuse connections for a few seconds.
+for attempt in 1 2 3 4 5 6; do
+  if run kubectl apply -k "$ROOT/k8s"; then break; fi
+  [[ $attempt -eq 6 ]] && { echo "kubectl apply failed after $attempt attempts" >&2; exit 1; }
+  echo "retrying in 10s ($attempt/6)"; sleep 10
+done
 # The Secret is created out-of-band, never committed.
 kubectl -n "$NS" create secret generic devops-task-secrets \
   --from-literal=ADMIN_TOKEN="$(openssl rand -hex 16)" --dry-run=client -o yaml | kubectl apply -f -
@@ -80,6 +89,13 @@ logs=$(kubectl -n "$NS" logs loadgen)
 total=$(grep -c . <<<"$logs" || true)
 failed=$(grep -vc ' 200$' <<<"$logs" || true)
 echo "requests sent during update + rollback: $total, non-200 responses: $failed"
+if [[ "$failed" -gt 0 ]]; then
+  echo "failed requests (time, HTTP code; 000 = connection error/timeout):"
+  grep -v ' 200$' <<<"$logs" | head -20
+  echo "pod restarts / events:"
+  kubectl -n "$NS" get pods -l app.kubernetes.io/name=devops-task
+  kubectl -n "$NS" get events --sort-by=.lastTimestamp | grep -iE 'unhealthy|kill|probe|backoff' | tail -10 || true
+fi
 kubectl -n "$NS" delete pod loadgen --wait=false >/dev/null
 
 step "HPA status"
