@@ -1,0 +1,4 @@
+# Accepted vulnerabilities (one CVE per line) with justification and expiry.
+# Every entry must reference a ticket and be reviewed before its expiry date.
+# Example:
+# CVE-2099-00000  # not reachable: we never call the affected API; expires 2027-01-31 (OPS-123)
