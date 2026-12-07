@@ -1,0 +1,26 @@
+#!/bin/bash
+# EC2 bootstrap (runs once, as root, via cloud-init).
+set -euo pipefail
+exec > >(tee -a /var/log/devops-task-bootstrap.log) 2>&1
+
+dnf install -y docker
+systemctl enable --now docker
+
+install -d -m 0755 /opt/devops-task
+install -d -m 0700 /etc/devops-task
+
+cat > /etc/devops-task/deploy.env <<'EOF'
+AWS_REGION=${aws_region}
+APP_ENV=${environment}
+LOG_GROUP=${log_group}
+ADMIN_TOKEN_PARAM=${admin_token_param}
+HOST_PORT=${host_port}
+EOF
+chmod 0600 /etc/devops-task/deploy.env
+
+cat > /opt/devops-task/deploy.sh <<'DEPLOY_SCRIPT_EOF'
+${deploy_script}
+DEPLOY_SCRIPT_EOF
+chmod 0750 /opt/devops-task/deploy.sh
+
+/opt/devops-task/deploy.sh deploy "${container_image}"
