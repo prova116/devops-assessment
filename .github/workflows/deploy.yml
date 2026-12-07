@@ -1,0 +1,116 @@
+# Reusable deploy workflow: deploys an immutable image tag to the EC2 instance
+# of one environment via AWS SSM Run Command (no SSH, no inbound port 22),
+# smoke-tests /health from outside, and rolls back to the previous tag on failure.
+#
+# Required per GitHub Environment (Settings -> Environments -> <env>):
+#   vars.AWS_REGION        e.g. ap-south-1
+#   vars.AWS_ROLE_ARN      terraform output github_deploy_role_arn
+#   vars.EC2_INSTANCE_ID   terraform output instance_id
+#   vars.APP_URL           terraform output app_url (e.g. http://1.2.3.4)
+# No AWS access keys are stored anywhere: credentials come from GitHub OIDC.
+name: Deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      image:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [staging, production]
+        required: true
+      image:
+        description: "Full image reference, e.g. ghcr.io/owner/repo:0.1.42 (use to redeploy an older tag)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: Deploy ${{ inputs.image }} -> ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.APP_URL }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      IMAGE: ${{ inputs.image }}
+      INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      APP_URL: ${{ vars.APP_URL }}
+    steps:
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-deploy-${{ inputs.environment }}-${{ github.run_id }}
+
+      - name: Deploy via SSM
+        id: deploy
+        # /opt/devops-task/deploy.sh is installed by Terraform user data. It pulls
+        # the image, swaps the container, checks /health locally and rolls back
+        # on its own if the new container never becomes healthy.
+        run: |
+          set -euo pipefail
+          run_ssm() {
+            local cmd_id status
+            cmd_id=$(aws ssm send-command \
+              --instance-ids "$INSTANCE_ID" \
+              --document-name AWS-RunShellScript \
+              --comment "gha ${GITHUB_RUN_ID}: $1" \
+              --parameters "$(jq -nc --arg c "$1" '{commands: [$c]}')" \
+              --query Command.CommandId --output text)
+            echo "SSM command: $cmd_id"
+            aws ssm wait command-executed --command-id "$cmd_id" --instance-id "$INSTANCE_ID" || true
+            status=$(aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text)
+            aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$INSTANCE_ID" \
+              --query '[StandardOutputContent,StandardErrorContent]' --output text
+            echo "SSM status: $status"
+            [ "$status" = "Success" ]
+          }
+          run_ssm "/opt/devops-task/deploy.sh deploy ${IMAGE}"
+
+      - name: External smoke test (/health and /)
+        id: smoke
+        run: |
+          set -euo pipefail
+          version="${IMAGE##*:}"
+          for i in $(seq 1 12); do
+            if body=$(curl -fsS --max-time 5 "${APP_URL}/health") && \
+               curl -fsS --max-time 5 "${APP_URL}/" | grep -q "\"version\":\"${version}\""; then
+              echo "Healthy on attempt $i: $body"
+              exit 0
+            fi
+            echo "Attempt $i failed, retrying in 5s"; sleep 5
+          done
+          echo "::error::Smoke test failed for ${IMAGE} at ${APP_URL}"
+          exit 1
+
+      - name: Roll back to previous image
+        # Only when the deploy itself succeeded but the external smoke test failed.
+        # If deploy.sh failed, it has already restored the last good container.
+        if: failure() && steps.deploy.outcome == 'success'
+        run: |
+          set -euo pipefail
+          cmd_id=$(aws ssm send-command --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "gha ${GITHUB_RUN_ID}: rollback" \
+            --parameters 'commands=["/opt/devops-task/deploy.sh rollback"]' \
+            --query Command.CommandId --output text)
+          aws ssm wait command-executed --command-id "$cmd_id" --instance-id "$INSTANCE_ID" || true
+          aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$INSTANCE_ID" \
+            --query '[Status,StandardOutputContent,StandardErrorContent]' --output text
+          curl -fsS --max-time 5 --retry 6 --retry-delay 5 --retry-all-errors "${APP_URL}/health"
+          echo "::warning::Rolled back ${{ inputs.environment }} after failed deploy of ${IMAGE}"

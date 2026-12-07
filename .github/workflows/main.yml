@@ -1,0 +1,125 @@
+# Release pipeline: build multi-arch image -> scan -> sign -> push to GHCR ->
+# deploy to staging (smoke test + auto-rollback) -> deploy to production
+# (gated by the "production" GitHub Environment's required reviewers).
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two releases at once; never cancel a deploy half-way.
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  build:
+    name: Build, scan, sign & push
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to GHCR with GITHUB_TOKEN
+      id-token: write # keyless cosign signing (Sigstore OIDC)
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      image: ${{ steps.ver.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compute version and image name
+        id: ver
+        # Semantic version = MAJOR.MINOR from the VERSION file + run number as PATCH.
+        # Bump VERSION in a PR to release a new minor/major.
+        run: |
+          base=$(tr -d '[:space:]' < VERSION)
+          version="${base}.${GITHUB_RUN_NUMBER}"
+          image="${REGISTRY}/${GITHUB_REPOSITORY,,}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+          echo "Releasing ${image}:${version}" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.ver.outputs.image }}
+          # Immutable tags are what we deploy; "latest" is a convenience pointer only.
+          tags: |
+            type=raw,value=${{ steps.ver.outputs.version }}
+            type=sha,prefix=sha-,format=short
+            type=raw,value=latest
+
+      - name: Build & push multi-arch image
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.ver.outputs.version }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ github.event.head_commit.timestamp }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: mode=max
+          sbom: true
+
+      - name: Trivy gate on pushed image (fail on CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.ver.outputs.image }}@${{ steps.push.outputs.digest }}
+          severity: CRITICAL
+          exit-code: "1"
+          trivyignores: .trivyignore
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign image (keyless)
+        run: cosign sign --yes "${{ steps.ver.outputs.image }}@${{ steps.push.outputs.digest }}"
+
+  deploy-staging:
+    name: Deploy to staging
+    needs: build
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: staging
+      image: ${{ needs.build.outputs.image }}:${{ needs.build.outputs.version }}
+    permissions:
+      contents: read
+      id-token: write
+    secrets: inherit
+
+  deploy-production:
+    name: Deploy to production
+    needs: [build, deploy-staging]
+    # Opt-in until a production instance exists (repo variable PRODUCTION_ENABLED=true).
+    if: vars.PRODUCTION_ENABLED == 'true'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production
+      image: ${{ needs.build.outputs.image }}:${{ needs.build.outputs.version }}
+    permissions:
+      contents: read
+      id-token: write
+    secrets: inherit
