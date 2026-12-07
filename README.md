@@ -381,7 +381,46 @@ kubectl -n devops-task rollout status deploy/devops-task
 
 `scripts/k8s_demo.sh` runs all of the above while an in-cluster load generator sends about 5 req/s to the Service. At the end it reports how many requests failed during the update and the rollback.
 
-> **TODO before submission:** run `./scripts/k8s_demo.sh` and paste the relevant part of `docs/evidence/k8s-rollout.txt` here (rollout status, rollout history, undo, and the "non-200 responses: 0" line).
+Result of the last run on a 3-node kind cluster (full log: [`docs/evidence/k8s-rollout.txt`](docs/evidence/k8s-rollout.txt); repeated `Waiting for…` lines trimmed):
+
+```text
+### Rolling update v0.1.0 -> v0.2.0
+$ kubectl -n devops-task set image deployment/devops-task app=devops-task:0.2.0
+deployment.apps/devops-task image updated
+$ kubectl -n devops-task rollout status deployment/devops-task --timeout=180s
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+deployment "devops-task" successfully rolled out
+$ kubectl -n devops-task rollout history deployment/devops-task
+REVISION  CHANGE-CAUSE
+1         <none>
+2         upgrade to 0.2.0
+
+### Rollback with kubectl rollout undo
+$ kubectl -n devops-task rollout undo deployment/devops-task
+deployment.apps/devops-task rolled back
+$ kubectl -n devops-task rollout status deployment/devops-task --timeout=180s
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+deployment "devops-task" successfully rolled out
+$ kubectl -n devops-task rollout history deployment/devops-task
+REVISION  CHANGE-CAUSE
+2         upgrade to 0.2.0
+3         <none>
+$ kubectl -n devops-task get deploy devops-task -o jsonpath={.spec.template.spec.containers[0].image}
+devops-task:0.1.0
+
+### Downtime report from load generator
+requests sent during update + rollback: 149, non-200 responses: 0
+```
+
+**Zero failed requests** across the update and the rollback. This comes from `maxUnavailable: 0` plus readiness gating on `/health`, the `preStop` sleep, and the app failing `/health` and draining on SIGTERM.
+
+Notes from testing, kept here on purpose:
+
+* **An earlier run had 10 failures out of 210 requests.** It ran while the monitoring stack, another project's ~20 containers, and the 3 kind nodes were all sharing a 4 GB Docker VM (load average above 100). The kubelet restarted one pod, and the Kubernetes API server itself timed out. Rerunning with the monitoring stack stopped gave 0 failures. The script now prints the time and HTTP code of every failed request, plus probe and kill events, so a failure is diagnosable instead of being just a count.
+* **The ingress admission webhook can refuse connections for a few seconds** after its controller reports Ready. `kubectl apply` is therefore retried.
+* In this run the HPA showed `cpu: <unknown>/70%` because metrics-server had not produced its first sample yet. An earlier run on the same manifests showed `cpu: 24%/70%`. Also, `curl http://devops-task.localtest.me/` from the host was reset 22 seconds after the Ingress was created; I did not dig further. The in-cluster load test goes through the Service, and `kubectl port-forward svc/devops-task 8080:80` is the documented alternative.
 
 ### How this changes for production on EKS
 

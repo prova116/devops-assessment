@@ -1,0 +1,154 @@
+
+### Build two app versions
+$ docker build -q --build-arg VERSION=0.1.0 -t devops-task:0.1.0 /Users/sumaiyaaftab/NewProject/devops-assessment
+sha256:a42717f766e186f849bc7151cae42d9b763ca0031d01c582ec0ac228cce513b2
+$ docker build -q --build-arg VERSION=0.2.0 -t devops-task:0.2.0 /Users/sumaiyaaftab/NewProject/devops-assessment
+sha256:4a02af10aefcfbf8ce1f150d85fad6962e22a3334de5f2d96eef2e0cc3951f02
+
+### Create kind cluster (1 control-plane + 2 workers)
+$ kind load docker-image devops-task:0.1.0 devops-task:0.2.0 --name devops-task
+Image: "devops-task:0.1.0" with ID "sha256:a42717f766e186f849bc7151cae42d9b763ca0031d01c582ec0ac228cce513b2" not yet present on node "devops-task-worker2", loading...
+Image: "devops-task:0.1.0" with ID "sha256:a42717f766e186f849bc7151cae42d9b763ca0031d01c582ec0ac228cce513b2" not yet present on node "devops-task-control-plane", loading...
+Image: "devops-task:0.1.0" with ID "sha256:a42717f766e186f849bc7151cae42d9b763ca0031d01c582ec0ac228cce513b2" not yet present on node "devops-task-worker", loading...
+Image: "devops-task:0.2.0" with ID "sha256:4a02af10aefcfbf8ce1f150d85fad6962e22a3334de5f2d96eef2e0cc3951f02" not yet present on node "devops-task-worker2", loading...
+Image: "devops-task:0.2.0" with ID "sha256:4a02af10aefcfbf8ce1f150d85fad6962e22a3334de5f2d96eef2e0cc3951f02" not yet present on node "devops-task-control-plane", loading...
+Image: "devops-task:0.2.0" with ID "sha256:4a02af10aefcfbf8ce1f150d85fad6962e22a3334de5f2d96eef2e0cc3951f02" not yet present on node "devops-task-worker", loading...
+
+### Install metrics-server (for the HPA) and ingress-nginx
+serviceaccount/metrics-server unchanged
+clusterrole.rbac.authorization.k8s.io/system:aggregated-metrics-reader unchanged
+clusterrole.rbac.authorization.k8s.io/system:metrics-server unchanged
+rolebinding.rbac.authorization.k8s.io/metrics-server-auth-reader unchanged
+clusterrolebinding.rbac.authorization.k8s.io/metrics-server:system:auth-delegator unchanged
+clusterrolebinding.rbac.authorization.k8s.io/system:metrics-server unchanged
+service/metrics-server unchanged
+deployment.apps/metrics-server configured
+apiservice.apiregistration.k8s.io/v1beta1.metrics.k8s.io unchanged
+deployment.apps/metrics-server patched
+namespace/ingress-nginx unchanged
+serviceaccount/ingress-nginx unchanged
+serviceaccount/ingress-nginx-admission unchanged
+role.rbac.authorization.k8s.io/ingress-nginx unchanged
+role.rbac.authorization.k8s.io/ingress-nginx-admission unchanged
+clusterrole.rbac.authorization.k8s.io/ingress-nginx unchanged
+clusterrole.rbac.authorization.k8s.io/ingress-nginx-admission unchanged
+rolebinding.rbac.authorization.k8s.io/ingress-nginx unchanged
+rolebinding.rbac.authorization.k8s.io/ingress-nginx-admission unchanged
+clusterrolebinding.rbac.authorization.k8s.io/ingress-nginx unchanged
+clusterrolebinding.rbac.authorization.k8s.io/ingress-nginx-admission unchanged
+configmap/ingress-nginx-controller configured
+service/ingress-nginx-controller unchanged
+service/ingress-nginx-controller-admission unchanged
+deployment.apps/ingress-nginx-controller configured
+job.batch/ingress-nginx-admission-create created
+job.batch/ingress-nginx-admission-patch created
+ingressclass.networking.k8s.io/nginx unchanged
+validatingwebhookconfiguration.admissionregistration.k8s.io/ingress-nginx-admission configured
+pod/ingress-nginx-controller-596f5b6bcf-4m76w condition met
+job.batch/ingress-nginx-admission-create condition met
+
+### Deploy v0.1.0
+$ kubectl apply -k /Users/sumaiyaaftab/NewProject/devops-assessment/k8s
+namespace/devops-task unchanged
+configmap/devops-task-config unchanged
+service/devops-task unchanged
+deployment.apps/devops-task unchanged
+poddisruptionbudget.policy/devops-task configured
+horizontalpodautoscaler.autoscaling/devops-task unchanged
+ingress.networking.k8s.io/devops-task created
+networkpolicy.networking.k8s.io/devops-task unchanged
+secret/devops-task-secrets created
+$ kubectl -n devops-task rollout status deployment/devops-task --timeout=120s
+Waiting for deployment "devops-task" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "devops-task" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "devops-task" rollout to finish: 1 of 2 updated replicas are available...
+Waiting for deployment "devops-task" rollout to finish: 1 of 2 updated replicas are available...
+deployment "devops-task" successfully rolled out
+$ kubectl -n devops-task get deploy,rs,pods,svc,ingress,hpa -o wide
+NAME                          READY   UP-TO-DATE   AVAILABLE   AGE     CONTAINERS   IMAGES              SELECTOR
+deployment.apps/devops-task   2/2     2            2           3m20s   app          devops-task:0.1.0   app.kubernetes.io/name=devops-task
+
+NAME                                     DESIRED   CURRENT   READY   AGE     CONTAINERS   IMAGES              SELECTOR
+replicaset.apps/devops-task-57589774c4   2         2         2       3m20s   app          devops-task:0.1.0   app.kubernetes.io/name=devops-task,pod-template-hash=57589774c4
+
+NAME                               READY   STATUS    RESTARTS   AGE     IP           NODE                  NOMINATED NODE   READINESS GATES
+pod/devops-task-57589774c4-klv8s   1/1     Running   0          3m20s   10.244.1.6   devops-task-worker2   <none>           <none>
+pod/devops-task-57589774c4-z72th   1/1     Running   0          3m20s   10.244.2.6   devops-task-worker    <none>           <none>
+
+NAME                  TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)   AGE     SELECTOR
+service/devops-task   ClusterIP   10.96.231.94   <none>        80/TCP    3m20s   app.kubernetes.io/name=devops-task
+
+NAME                                    CLASS   HOSTS                      ADDRESS   PORTS   AGE
+ingress.networking.k8s.io/devops-task   nginx   devops-task.localtest.me             80      22s
+
+NAME                                              REFERENCE                TARGETS              MINPODS   MAXPODS   REPLICAS   AGE
+horizontalpodautoscaler.autoscaling/devops-task   Deployment/devops-task   cpu: <unknown>/70%   2         6         2          3m20s
+$ curl http://devops-task.localtest.me/
+curl: (56) Recv failure: Connection reset by peer
+(ingress not reachable from host; use port-forward)
+
+### Start continuous in-cluster traffic (5 req/s) to measure downtime
+pod/loadgen created
+pod/loadgen condition met
+
+### Rolling update v0.1.0 -> v0.2.0
+$ kubectl -n devops-task set image deployment/devops-task app=devops-task:0.2.0
+deployment.apps/devops-task image updated
+$ kubectl -n devops-task annotate deployment/devops-task kubernetes.io/change-cause=upgrade to 0.2.0 --overwrite
+deployment.apps/devops-task annotated
+$ kubectl -n devops-task rollout status deployment/devops-task --timeout=180s
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+deployment "devops-task" successfully rolled out
+$ kubectl -n devops-task rollout history deployment/devops-task
+deployment.apps/devops-task 
+REVISION  CHANGE-CAUSE
+1         <none>
+2         upgrade to 0.2.0
+
+E1208 01:34:16.391025   18684 websocket.go:296] Unknown stream id 1, discarding message
+new pods healthy
+
+### Rollback with kubectl rollout undo
+$ kubectl -n devops-task rollout undo deployment/devops-task
+deployment.apps/devops-task rolled back
+$ kubectl -n devops-task rollout status deployment/devops-task --timeout=180s
+Waiting for deployment "devops-task" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+deployment "devops-task" successfully rolled out
+$ kubectl -n devops-task rollout history deployment/devops-task
+deployment.apps/devops-task 
+REVISION  CHANGE-CAUSE
+2         upgrade to 0.2.0
+3         <none>
+
+$ kubectl -n devops-task get deploy devops-task -o jsonpath={.spec.template.spec.containers[0].image}{"\n"}
+devops-task:0.1.0
+
+### Downtime report from load generator
+requests sent during update + rollback: 149, non-200 responses: 0
+
+### HPA status
+$ kubectl -n devops-task get hpa devops-task
+NAME          REFERENCE                TARGETS              MINPODS   MAXPODS   REPLICAS   AGE
+devops-task   Deployment/devops-task   cpu: <unknown>/70%   2         6         2          4m
+
+### Cleanup (pass --keep to leave the cluster running)
+$ kind delete cluster --name devops-task
+Deleting cluster "devops-task" ...
+Deleted nodes: ["devops-task-worker2" "devops-task-control-plane" "devops-task-worker"]
+Evidence written to /Users/sumaiyaaftab/NewProject/devops-assessment/docs/evidence/k8s-rollout.txt
