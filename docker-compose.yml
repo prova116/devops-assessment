@@ -1,0 +1,53 @@
+# Local run of the application only.
+#   docker compose up -d --build
+# For the full monitoring stack add the overlay:
+#   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d --build
+name: devops-task
+
+services:
+  app:
+    build:
+      context: .
+      args:
+        VERSION: ${APP_VERSION:-0.1.0-local}
+    image: devops-task:${APP_VERSION:-0.1.0-local}
+    container_name: devops-task-app
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      APP_ENV: ${APP_ENV:-local}
+      # Optional: enables POST /admin/simulate-error. Set in .env (gitignored).
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+    # Give the app time to drain in-flight requests after SIGTERM.
+    stop_grace_period: 20s
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 128M
+        reservations:
+          cpus: "0.10"
+          memory: 32M
+    labels:
+      # Used by Alloy to decide which containers get JSON log parsing.
+      logging.json: "true"
+    networks:
+      - app
+
+networks:
+  app:
+    name: devops-task-app

@@ -1,0 +1,5 @@
+failure-threshold: warning
+# All base images are pinned by digest; allow only trusted registries.
+trustedRegistries:
+  - docker.io
+  - gcr.io

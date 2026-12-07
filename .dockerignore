@@ -1,0 +1,6 @@
+# Allow-list approach: ignore everything, then re-include only what the build needs.
+# Keeps the build context tiny and guarantees secrets/state never reach the daemon.
+*
+!app/
+app/**/*_test.go
+app/coverage.*
