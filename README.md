@@ -431,11 +431,27 @@ Data sources: [`monitoring/grafana/provisioning/datasources/datasources.yml`](mo
 
 Screenshots:
 
-> **TODO before submission:** add these after running the stack with some traffic.
->
-> ![Application dashboard](docs/screenshots/dashboard-app.png)
-> ![Host dashboard](docs/screenshots/dashboard-host.png)
-> ![Containers dashboard](docs/screenshots/dashboard-containers.png)
+Captured from the local stack (Docker Desktop on an 8-core / 4 GB VM) while a load script sent normal traffic, some 404s, and a ~6-minute burst of 5xx via `POST /admin/simulate-error`. A Kubernetes demo ran on the same machine at the same time, which explains the latency and load peaks.
+
+**Application.** The 5xx rate peaks at 10.8%, above the red 5% alert threshold, and the logs panel on the same time axis sits right beside it:
+
+![Application dashboard](docs/screenshots/dashboard-app.png)
+
+**Host** (Node Exporter, describing the Docker Desktop VM):
+
+![Host dashboard](docs/screenshots/dashboard-host.png)
+
+**Containers** (cAdvisor; 30 containers on this machine, including another project's). The "% of limit" panels exposed a real sizing problem, described below:
+
+![Containers dashboard](docs/screenshots/dashboard-containers.png)
+
+What the stack caught during this test run (from `max_over_time(ALERTS[2h])` in Prometheus):
+
+| Alert | Reached | Meaning |
+|---|---|---|
+| AppHighErrorRate | **firing** | The error burst stayed above 5% for more than 5 minutes, so the alert fired as designed |
+| AppInstanceDown, AppHighLatencyP95, HostHighCpu | pending only | Short scrape failures and latency peaks while the machine was overloaded. The `for` durations kept them from paging, which is the intended behavior |
+| ContainerMemoryNearLimit (cadvisor) | pending | cAdvisor reached 95% of its original 256 MiB limit while tracking 30 containers. The limit was raised to 512 MiB (and Grafana's to 768 MiB). This was found through the dashboard itself, which is what the dashboard is for |
 
 ### Alerting rules ([`monitoring/prometheus/alerts.yml`](monitoring/prometheus/alerts.yml))
 
@@ -460,7 +476,7 @@ Alerts are visible in Grafana (**Alerting → Alert rules**, data-source managed
 | | `pid: host` | Sees host processes for process and load metrics |
 | | runs as `65534` (nobody), `cap_drop: ALL`, read-only rootfs, internal network only | Least privilege. Needs nothing else |
 | cAdvisor | `privileged: true` + `/dev/kmsg` | Needs to read every container's cgroup stats and kernel OOM events. Upstream documents privileged mode as required. Tradeoff accepted for a local stack, mitigated by internal network, pinned digest and no published port |
-| | `/:/rootfs:ro`, `/var/run:ro`, `/sys:ro`, `/var/lib/docker:ro`, `/dev/disk:ro` | Container filesystem usage, Docker metadata (names, labels), cgroups, disk device stats. All **read-only** |
+| | `/:/rootfs:ro`, `/var/run/docker.sock:ro`, `/run/containerd/containerd.sock:ro`, `/sys:ro`, `/var/lib/docker:ro`, `/dev/disk:ro` | Container filesystem usage, Docker and containerd metadata (container names, labels, limits), cgroups, disk device stats. All **read-only**. The two sockets are mounted individually: with a plain `/var/run` directory mount, Docker Desktop does not expose `docker.sock`, and cAdvisor then reports only the root cgroup (found and fixed during testing) |
 | Alloy | `/var/run/docker.sock:ro` | Container discovery and log tailing. **Note:** the Docker socket is root-equivalent, and `:ro` only protects the socket file, not the API. In production put a socket proxy in front (GET `/containers` only) or read `/var/lib/docker/containers/*/*.log` files instead |
 
 > On Docker Desktop (macOS/Windows), "host" means the Docker Desktop Linux VM, so host metrics describe that VM. Node Exporter also runs in its own network namespace, so the network panel shows that namespace's interfaces. On a real Linux host you would run node-exporter with `network_mode: host` behind a firewall to see physical NICs.
