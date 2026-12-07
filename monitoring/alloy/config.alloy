@@ -37,6 +37,13 @@ loki.source.docker "containers" {
 }
 
 loki.process "parse" {
+  // On first start Alloy reads each container's log from the beginning. Lines older
+  // than Loki's retention would be rejected anyway, so drop them here.
+  stage.drop {
+    older_than          = "168h"
+    drop_counter_reason = "older_than_retention"
+  }
+
   // Only the app emits our JSON schema; other containers pass through untouched.
   stage.match {
     selector = "{service=\"app\"}"
