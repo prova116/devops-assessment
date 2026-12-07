@@ -1,0 +1,5 @@
+# /etc/cron.d/system-health : run every 5 minutes as an unprivileged user.
+# Exit code is captured by cron mail / the monitoring agent; output goes to the log.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+*/5 * * * * healthcheck /usr/local/bin/system_health.sh --quiet --json --log-file /var/log/system-health/health_log.txt

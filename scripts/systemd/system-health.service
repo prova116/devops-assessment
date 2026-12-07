@@ -1,0 +1,23 @@
+[Unit]
+Description=Collect host health metrics (system_health.sh)
+Documentation=file:///usr/local/bin/system_health.sh
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=healthcheck
+Group=healthcheck
+# Optional: HEALTH_WEBHOOK_URL=... (Slack/Discord) kept out of the unit file.
+EnvironmentFile=-/etc/default/system-health
+ExecStart=/usr/local/bin/system_health.sh --quiet --json --log-file /var/log/system-health/health_log.txt
+# Exit 1 (WARNING) and 2 (CRITICAL) are expected results, not unit failures.
+SuccessExitStatus=1 2
+LogsDirectory=system-health
+# Hardening: read-only system, no privilege escalation, private tmp.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
