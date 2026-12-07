@@ -1,0 +1,96 @@
+# Thresholds and `for` durations are justified in README -> "Alerting rules".
+groups:
+  - name: app
+    rules:
+      - alert: AppInstanceDown
+        expr: up{job="app"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "App instance {{ $labels.instance }} is down"
+          description: "Prometheus has failed to scrape {{ $labels.instance }} for over 1 minute (4 consecutive scrapes)."
+          runbook: "docker compose ps app; docker compose logs --tail 100 app"
+
+      - alert: AppHighErrorRate
+        # Ratio of 5xx to all requests, only when there is meaningful traffic
+        # (> 0.2 req/s) so 1 failure out of 2 requests does not page anyone.
+        expr: |
+          (
+            sum(rate(http_request_errors_total{job="app"}[5m]))
+              /
+            sum(rate(http_requests_total{job="app"}[5m]))
+          ) > 0.05
+          and sum(rate(http_requests_total{job="app"}[5m])) > 0.2
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "App 5xx error rate above 5% ({{ $value | humanizePercentage }})"
+          description: "More than 5% of requests have failed for 5 minutes. Open the Application dashboard and check the logs panel filtered to level=ERROR."
+
+      - alert: AppHighLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="app"}[5m]))) > 0.5
+          and sum(rate(http_requests_total{job="app"}[5m])) > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "App p95 latency above 500ms ({{ $value | humanizeDuration }})"
+          description: "p95 latency has exceeded 500ms for 10 minutes."
+
+  - name: host
+    rules:
+      - alert: HostDiskUsageHigh
+        expr: |
+          (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+             / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}) * 100 > 80
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk {{ $labels.mountpoint }} is {{ $value | printf \"%.1f\" }}% full"
+          description: "Filesystem {{ $labels.mountpoint }} on {{ $labels.instance }} has been above 80% for 10 minutes."
+
+      - alert: HostDiskWillFillIn24h
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}[6h], 24 * 3600) < 0
+          and node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes < 0.4
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk {{ $labels.mountpoint }} predicted to fill within 24h"
+
+      - alert: HostHighCpu
+        expr: (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100 > 90
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host CPU above 90% for 15 minutes ({{ $value | printf \"%.0f\" }}%)"
+
+      - alert: HostMemoryHigh
+        expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 90
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host memory above 90% ({{ $value | printf \"%.0f\" }}%)"
+
+  - name: containers
+    rules:
+      - alert: ContainerMemoryNearLimit
+        expr: |
+          (
+            container_memory_working_set_bytes{name!=""}
+              /
+            (container_spec_memory_limit_bytes{name!=""} > 0)
+          ) * 100 > 90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.name }} at {{ $value | printf \"%.0f\" }}% of its memory limit"
+          description: "Working set has been above 90% of the limit for 5 minutes; the kernel OOM-killer will act at 100%."

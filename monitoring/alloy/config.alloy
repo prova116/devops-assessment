@@ -1,0 +1,89 @@
+// Grafana Alloy: discover every container via the Docker API, tail its logs,
+// parse the app's JSON logs and ship everything to Loki.
+
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "15s"
+}
+
+// Low-cardinality stream labels only. Each label value set creates a new Loki
+// stream, so we keep: container, service, compose_project (bounded by the number
+// of containers) and, for the app, level (4 values).
+discovery.relabel "containers" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    target_label  = "compose_project"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.containers.rules
+  forward_to    = [loki.process.parse.receiver]
+}
+
+loki.process "parse" {
+  // Only the app emits our JSON schema; other containers pass through untouched.
+  stage.match {
+    selector = "{service=\"app\"}"
+
+    stage.json {
+      expressions = {
+        ts          = "time",
+        level       = "level",
+        method      = "method",
+        path        = "path",
+        route       = "route",
+        status      = "status",
+        request_id  = "request_id",
+        duration_ms = "duration_ms",
+      }
+    }
+
+    // Use the app's own timestamp rather than the time Alloy read the line.
+    stage.timestamp {
+      source = "ts"
+      format = "RFC3339Nano"
+    }
+
+    // level: bounded (DEBUG/INFO/WARN/ERROR) -> indexed label, used in every query.
+    stage.labels {
+      values = { level = "" }
+    }
+
+    // path/status/method/request_id/duration: unbounded or high-cardinality ->
+    // structured metadata. Filterable in LogQL (| path="/") without creating streams.
+    stage.structured_metadata {
+      values = {
+        method      = "",
+        path        = "",
+        route       = "",
+        status      = "",
+        request_id  = "",
+        duration_ms = "",
+      }
+    }
+  }
+
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
