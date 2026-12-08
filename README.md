@@ -259,10 +259,11 @@ Setup: **Settings → Environments → New environment** `staging` and `producti
 
 ### Evidence
 
-> **TODO before submission:** add the links or screenshots.
-> - PR checks run: `docs/screenshots/ci-pr.png`
-> - Release + deploy run (including smoke test): `docs/screenshots/ci-release.png`
-> - (optional) a deliberately broken deploy showing the automatic rollback: `docs/screenshots/ci-rollback.png`
+**PR checks:** all four jobs green on [PR #1](https://github.com/prova116/devops-assessment/pull/1) ([run](https://github.com/prova116/devops-assessment/actions/runs/48143921748)). The first push failed before any job started: `pr.yml` was invalid YAML (a plain scalar containing `: `). This was caught on GitHub, fixed in the same PR, and `actionlint` now passes on all workflows.
+
+![PR checks](docs/screenshots/ci-pr.png)
+
+> **TODO before submission:** add the release + deploy run (including the smoke test) as `docs/screenshots/ci-release.png` once AWS staging exists. Optionally, add a deliberately broken deploy showing the automatic rollback as `docs/screenshots/ci-rollback.png`.
 
 ---
 
