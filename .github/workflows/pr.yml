@@ -147,4 +147,5 @@ jobs:
           exit-code: "1"
           trivyignores: .trivyignore
       - name: Report image size
-        run: docker image ls "${IMAGE_NAME}:pr-${GITHUB_SHA}" --format 'Image size: {{.Size}}' | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          docker image ls "${IMAGE_NAME}:pr-${GITHUB_SHA}" --format 'Image size: {{.Size}}' | tee -a "$GITHUB_STEP_SUMMARY"
