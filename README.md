@@ -263,7 +263,9 @@ Setup: **Settings → Environments → New environment** `staging` and `producti
 
 ![PR checks](docs/screenshots/ci-pr.png)
 
-> **TODO before submission:** add the release + deploy run (including the smoke test) as `docs/screenshots/ci-release.png` once AWS staging exists. Optionally, add a deliberately broken deploy showing the automatic rollback as `docs/screenshots/ci-rollback.png`.
+**Release:** the [first release run](https://github.com/prova116/devops-assessment/actions/runs/48144819693) built the multi-arch image, passed the Trivy CRITICAL gate on the pushed digest, signed it with cosign, and pushed `ghcr.io/prova116/devops-assessment:0.1.1` (plus `sha-…` and `latest`). The image is public; `docker pull ghcr.io/prova116/devops-assessment:0.1.1` works without credentials.
+
+**Deploy (not executed):** I did not have an AWS account for this assignment, so the staging deploy job stops at its first step with `Input required and not supplied: aws-region`. That is the expected result when the GitHub Environment variables are missing, and it shows the job does not fall back to any stored credentials. The deploy path (OIDC role → SSM → `deploy.sh` → smoke test → rollback) is therefore **implemented but not demonstrated** in this submission. What has been verified about it: `actionlint` and the workflow syntax, shellcheck on `deploy.sh`, and `terraform validate` of the IAM trust and permissions. See §5 for exactly what is and isn't proven.
 
 ---
 
@@ -329,7 +331,19 @@ terraform plan -var-file=environments/production.tfvars
 terraform destroy -var-file=environments/staging.tfvars
 ```
 
-> **TODO before submission:** paste `terraform plan` output to `docs/evidence/terraform-plan.txt` and a screenshot of a successful `apply` and the deploy to `docs/screenshots/terraform-apply.png`, then destroy.
+### Status: written and validated, not applied
+
+I did not have an AWS account during this assignment, so there is **no `terraform plan`/`apply` output and no live EC2 deploy** in this submission. I chose to say so plainly rather than present simulated output as real.
+
+| | Status |
+|---|---|
+| `terraform fmt -check` and `terraform validate` (root module + bootstrap, AWS provider 6.x) | ✅ passes in CI on every PR ([run](https://github.com/prova116/devops-assessment/actions/runs/48143921748)) |
+| `shellcheck` on `deploy.sh` (on-host deploy and rollback) | ✅ passes in CI |
+| Image the user data pulls (`ghcr.io/prova116/devops-assessment`) | ✅ published, public, multi-arch, so it also runs on `t4g` Graviton |
+| `terraform plan` / `apply` against a real account | ❌ not run (no account) |
+| End-to-end deploy via OIDC → SSM, smoke test, automatic rollback | ❌ not run (depends on the above) |
+
+`validate` proves the configuration is internally consistent: types, references, required arguments, the IAM policy documents. It cannot prove things only an API call reveals, such as AMI parameter availability in the region, account limits, or IAM propagation timing. Those are the first things I would check on a real apply. The walkthrough above is the exact sequence I would run, and `terraform destroy` is the last step.
 
 ---
 
