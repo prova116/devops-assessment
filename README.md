@@ -688,6 +688,12 @@ Approximate **on-demand prices in ap-south-1 (Mumbai)**, ≈730 h/month, before 
 
 ## 14. Use of AI tools
 
-I used an AI coding assistant (Claude) during this task to speed up scaffolding: the first drafts of the Go service, workflows, Terraform modules, manifests, Grafana dashboard JSON (generated from a small script rather than hand-clicked), and this README. I directed the design choices (Go + distroless, EC2 + SSM + OIDC, GHCR, S3-native locking, the label strategy, alert thresholds), and reviewed and tested what was produced: unit tests with the race detector, building and running the image, checking graceful shutdown, shellcheck on all scripts, running the health script in a Linux container, `terraform fmt`, `kubectl kustomize`, and `docker compose config`. AI also helped check current tool versions and pin images and Actions to digests and SHAs. I can explain and defend every file in this repository.
+Yes, heavily. I used an AI coding agent (Claude Code) for most of the implementation, and I want to be precise about the split.
 
-<!-- Edit section 14 to reflect exactly how you used AI; it must be accurate. -->
+**What the AI did:** proposed the stack and structure (Go + distroless, GHCR, EC2 + SSM + GitHub OIDC, S3-native state locking, the Loki label strategy, the alert thresholds). I accepted that plan. The AI then wrote the code, configuration, dashboards (generated from a small script) and this README. It also ran the verification on my machine: unit tests with the race detector, building and running the image, graceful-shutdown checks, shellcheck, hadolint, running the monitoring stack and capturing the dashboard screenshots, and the kind rolling-update/rollback demo. It looked up current tool versions and pinned images and Actions to digests and SHAs.
+
+**Problems found by testing, not by writing:** the "Notes from testing" in §6 and the fixes in the git history came from running things. Examples: cAdvisor seeing no containers on Docker Desktop, Alloy replaying logs older than Loki's retention, cAdvisor near its memory limit, an invalid-YAML `pr.yml` caught only when GitHub ran it, and an overloaded first Kubernetes run with 10 failed requests.
+
+**What I did:** chose to proceed with the proposed design, set up the GitHub repository and account access, reviewed and merged the pull requests, and decided to report the AWS part as "not applied" rather than simulate it.
+
+I have read through the repository and am responsible for its contents. Every claim in this README is backed by a test, a CI run, a log in `docs/evidence/`, or is explicitly marked as not demonstrated.
